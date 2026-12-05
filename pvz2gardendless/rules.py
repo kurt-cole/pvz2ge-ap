@@ -452,8 +452,9 @@ def set_rules(world: "PvZ2GardendlessWorld") -> None:
         return name
 
     # STRONG PLANTS OUT OF EARLY REGIONS, under the budget zombie roll [user].
-    # A plant that clears the top power rung can carry most of the game, so
-    # finding one in an opening stretch flattens the run. An item rule, like
+    # The plants budget_logic.strong_plants names (a hand-picked attacker list
+    # and support list) can carry most of the game, so finding one in an
+    # opening stretch flattens the run. An item rule, like
     # early_world_keys: it changes where fill may put these, not what any
     # location requires. The Danger Rooms and not-yet-stocked shop cards are
     # late checks whatever their region is called, so they stay allowed.
@@ -462,10 +463,14 @@ def set_rules(world: "PvZ2GardendlessWorld") -> None:
     # world_key seed has no late region at all, and an item with nowhere legal
     # to go fails fill outright. Twice the plant count leaves the other item
     # rules room.
+    #
+    # The rule alone is not enough: place_strong_plants (pre_fill) also puts
+    # the plants into those late places before the main fill runs. See there.
     strong = budget_logic.strong_plants(world)
+    world.strong_late_locations = []
     if strong:
         late_ok = set(danger_rooms) | set(shop_gated)
-        early_locs, late_count = [], 0
+        early_locs, late_locs = [], []
         for region in multiworld.get_regions(player):
             early = is_early_region(effective_region(region.name))
             for location in region.locations:
@@ -474,10 +479,11 @@ def set_rules(world: "PvZ2GardendlessWorld") -> None:
                 if early and location not in late_ok:
                     early_locs.append(location)
                 else:
-                    late_count += 1
-        if late_count >= 2 * len(strong):
+                    late_locs.append(location)
+        if len(late_locs) >= 2 * len(strong):
             for location in early_locs:
                 forbid_items_for_player(location, strong, player)
+            world.strong_late_locations = late_locs
 
     if world.options.early_world_keys:
         # The unlocks are the keys now, and all three copies are held to the
@@ -604,3 +610,59 @@ def set_rules(world: "PvZ2GardendlessWorld") -> None:
     set_rule(multiworld.get_location("Victory", player), goal_rule)
 
     multiworld.completion_condition[player] = lambda state: state.has("Victory", player)
+
+
+def place_strong_plants(world: "PvZ2GardendlessWorld") -> None:
+    """Put this slot's strong plants into the late places set_rules kept for them.
+
+    pre_fill, so before the main fill. The item rule in set_rules only says
+    where they may NOT go; on its own it fails fill on about one seed in five
+    under budget mode [Sterlia's Bamboo Shoot report, 2026-11-30]. A world_key
+    seed with levels past the goal trimmed has only ~38 late places for 12
+    strong plants, and the main fill places items in random order: by the time
+    the last strong plant comes up, other progression has taken every late
+    place it could use. Placing them first, while those places are still
+    free, removes the race; the item rule stays so nothing later (balancing,
+    useful_plant_order) can move one into an early region.
+
+    Progression ones go through fill_restrictive against everything else the
+    multiworld holds, so each lands where it can be reached without itself.
+    The rest are useful plants and only need a late place that takes items
+    other than filler.
+    """
+    late = getattr(world, "strong_late_locations", None)
+    if not late:
+        return  # not budget mode, or the rule stood down for want of room
+    from BaseClasses import LocationProgressType
+    from Fill import fill_restrictive
+
+    multiworld, player = world.multiworld, world.player
+    strong = budget_logic.strong_plants(world)
+    mine = [item for item in multiworld.itempool
+            if item.player == player and item.name in strong]
+    if not mine:
+        return
+    for item in mine:
+        multiworld.itempool.remove(item)
+    spots = [loc for loc in late if loc.item is None
+             and loc.progress_type != LocationProgressType.EXCLUDED]
+    world.random.shuffle(spots)
+
+    progression = [item for item in mine if item.advancement]
+    others = [item for item in mine if not item.advancement]
+    if progression:
+        # Built after removing them from the pool, so the state holds every
+        # other item and none of these.
+        state = multiworld.get_all_state(False)
+        fill_restrictive(multiworld, state, spots, progression,
+                         single_player_placement=True, lock=False,
+                         name="PvZ2 strong plants")
+    # fill_restrictive takes the places it used out of `spots`.
+    spots = [loc for loc in spots if loc.item is None]
+    if len(spots) < len(others):
+        # Cannot happen while set_rules asks for twice the plant count, but
+        # an item left out of the pool would shrink the seed silently.
+        multiworld.itempool.extend(others[len(spots):])
+        others = others[:len(spots)]
+    for item, location in zip(others, spots):
+        multiworld.push_item(location, item, collect=False)

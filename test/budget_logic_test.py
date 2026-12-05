@@ -240,6 +240,18 @@ for seed in SEEDS:
         ok(f"seed {seed}: 10 granted plants all under {hardest} dps, starter carries "
            f"Egypt 1-5 ({floor}), {len(strong)} strong plants kept out of early regions")
 
+# [user] The two hand-picked lists: a misspelt name would quietly drop that
+# plant from the rule, since forbidding an unknown item name is a no-op.
+from pvz2gardendless.items import PLANT_ITEMS  # noqa: E402
+_plant_names = {p.name for p in PLANT_ITEMS}
+_unknown = sorted(n for n in B.STRONG_ATTACKERS + B.STRONG_SUPPORT if n not in _plant_names)
+if _unknown:
+    fail(f"strong plant lists name plants that are not items: {_unknown}")
+elif len(set(B.STRONG_ATTACKERS + B.STRONG_SUPPORT)) != 23:
+    fail(f"strong plant lists changed size: {len(set(B.STRONG_ATTACKERS + B.STRONG_SUPPORT))}, ruling is 7 + 16")
+else:
+    ok("strong plant lists: 7 attackers + 16 support, all real plant items")
+
 # No late region at all: the restriction must stand down rather than strand them.
 mw, w, _ = build(seed=1, world_count=1, worlds_required=1, **BUDGET)
 item = w.create_item(sorted(B.strong_plants(w))[0])

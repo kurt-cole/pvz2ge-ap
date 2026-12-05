@@ -10,6 +10,8 @@ Archipelago is not importable outside a full AP checkout, so generation is
 exercised against apstub.py, a hand-written stand-in for BaseClasses, Options,
 settings and worlds.*. Nothing here needs Archipelago, Node modules, the game
 source, or a built apworld -- it is all pure logic.
+The one exception is the slow "fill" suite, which runs a real Archipelago
+install's generator and skips itself when none is found.
 
 Node is optional: the JS suites are skipped with a warning if it is missing,
 since the Python suites cover generation on their own.
@@ -37,9 +39,10 @@ PY_SUITES = [
     ("tracker",    "tracker_test.py", "Universal Tracker rebuilds the same seed"),
     ("plantorder", "plant_order_test.py", "weak useful plants in earlier spheres than strong ones"),
     ("installer",  "installer_test.py", "the git-free game download and app setup"),
+    ("fill",       "fill_test.py",   "real Archipelago fill over budget-mode seeds"),
 ]
 # Skipped unless --release or named on the command line.
-SLOW = {"generation", "spheres", "budget", "tracker"}
+SLOW = {"generation", "spheres", "budget", "tracker", "fill"}
 
 JS_SUITES = [
     # First: the others require *_fn.js copies, so none of them ever runs the

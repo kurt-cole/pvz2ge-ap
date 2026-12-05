@@ -39,7 +39,7 @@ from .locations import (
     world_stretches,
 )
 from .regions import create_regions as build_regions
-from .rules import set_rules as apply_rules
+from .rules import set_rules as apply_rules, place_strong_plants
 from .zombie_data import ZOMBIE_TIERS, ZOMBIE_HP
 from . import belt_guard, budget_logic, plant_order, power_logic
 
@@ -721,6 +721,9 @@ class PvZ2GardendlessWorld(World):
 
     def set_rules(self) -> None:
         apply_rules(self)
+
+    def pre_fill(self) -> None:
+        place_strong_plants(self)
 
     def world_gates(self) -> Dict[str, Any]:
         """The stretch each world's levels are behind, for the client.

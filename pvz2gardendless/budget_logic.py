@@ -35,7 +35,7 @@ from .constants import (EGYPT_SUN_CUT, FIRE_AURA_PLANTS, FIRE_DAMAGE_PLANTS,
                         STARTER_PLANTS, UNREACHABLE_LOCATIONS, WORLD_REGIONS,
                         is_sky_stage, plants_clearing)
 from .locations import ALL_LOCATIONS, world_stretches
-from .plant_data import (ANSWER_FLOOR, CONSUMABLE_COPIES, DRAW_RUNGS, LEVEL_REQUIRED_DPS,
+from .plant_data import (ANSWER_FLOOR, CONSUMABLE_COPIES, LEVEL_REQUIRED_DPS,
                          MAX_COPIES, PLANT_CONSUMABLE, PLANT_DPS, PLANT_LAWN_DPS,
                          PLANT_SUN_COST, SUN_BUDGET)
 
@@ -479,11 +479,31 @@ def clears_every_level(world, plant: str) -> bool:
     return bool(hardest) and PLANT_LAWN_DPS.get(plant, 0.0) >= hardest
 
 
+# [user] 2026-12-04: the plants kept out of early regions, as two hand-picked
+# lists. They replaced "every plant clearing the top draw rung" (lawn dps >=
+# 400), which caught single-tile plants (Spikeweed, Spikerock), instants
+# (Gloom-shroom), situational ones (Magnifying Grass) and plants that are not
+# strong in play (Endurian), and missed real ones. Picked from the full loadout
+# simulation's ranking (plant_order.strength_scores) cross-checked against
+# community tier lists, then edited by hand. None of these is a counter or
+# checkpoint plant a rule needs early.
+STRONG_ATTACKERS: Tuple[str, ...] = (
+    "Bamboo Shoot", "Banana Launcher", "Electric Currant", "Missile Toe",
+    "Shooting Starfruit", "Strawburst", "Winter Melon",
+)
+STRONG_SUPPORT: Tuple[str, ...] = (
+    "Ail-mint", "Appease-mint", "Arma-mint", "Bombard-mint", "Conceal-mint",
+    "Contain-mint", "Enchant-mint", "Enforce-mint", "Enlighten-mint",
+    "Fila-mint", "Pepper-mint", "Reinforce-mint", "Spear-mint", "Winter-mint",
+    "Power Lily", "Caulipower",
+)
+
+
 def strong_plants(world) -> Set[str]:
-    """[user] Plants kept out of early regions: those clearing the top draw rung."""
+    """[user] Plants kept out of early regions: STRONG_ATTACKERS + STRONG_SUPPORT."""
     if not getattr(world, "budget_mode", False):
         return set()
-    return set(plants_clearing(DRAW_RUNGS[-1]))
+    return set(STRONG_ATTACKERS) | set(STRONG_SUPPORT)
 
 
 # ── what each level asks ─────────────────────────────────────────────────────
