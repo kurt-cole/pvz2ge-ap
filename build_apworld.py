@@ -31,6 +31,8 @@ that packages the game itself.
 
 import argparse
 import hashlib
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +43,37 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 PACKAGE = "pvz2gardendless"
 OUT = REPO / "build" / f"{PACKAGE}.apworld"
+
+# archipelago.json, the manifest Archipelago 0.6.x reads out of every apworld
+# (it warns "Invalid or missing manifest file ... will stop working with
+# Archipelago 0.7.0" without one). Written at build time rather than kept as a
+# file in the package, so its game name always matches constants.GAME_NAME and
+# the beta gets its own. `version`/`compatible_version` are the container
+# format (7 in 0.6.x), not ours. WORLD_VERSION is ours: bump it with each
+# release tag (v0.5 -> "0.5.0"); when two copies of the game are installed,
+# Archipelago loads the one with the higher world_version.
+WORLD_VERSION = "0.5.1"
+MANIFEST_FORMAT = 7
+AUTHORS = ["kurt-cole", "barretg"]
+
+
+def game_name() -> str:
+    src = (REPO / PACKAGE / "constants.py").read_text(encoding="utf-8")
+    found = re.findall(r'^GAME_NAME = "([^"]+)"$', src, re.M)
+    if len(found) != 1:
+        raise SystemExit("could not read GAME_NAME out of constants.py")
+    return found[0]
+
+
+def manifest(game: str) -> bytes:
+    return (json.dumps({
+        "game": game,
+        "authors": AUTHORS,
+        "world_version": WORLD_VERSION,
+        "version": MANIFEST_FORMAT,
+        "compatible_version": MANIFEST_FORMAT,
+    }, indent=2) + "\n").encode("utf-8")
+
 
 # The beta: the same sources under another module and game name, so it installs
 # beside the stable apworld and a running multiworld on the stable one is left
@@ -133,8 +166,14 @@ def shipped_files(package_root: Path):
     return sorted(found, key=lambda rel: rel.as_posix())
 
 
-def write_apworld(files, out: Path, root: Path = REPO) -> None:
-    """Zip `files` (paths relative to `root`) into `out`."""
+def write_apworld(files, out: Path, root: Path = REPO, extra=None) -> None:
+    """Zip `files` (paths relative to `root`) into `out`.
+
+    `extra` maps further member names to their bytes (the generated manifest).
+    """
+    extra = extra or {}
+    members = sorted([(rel.as_posix(), rel) for rel in files] +
+                     [(name, None) for name in extra])
     out.parent.mkdir(parents=True, exist_ok=True)
     # Written to a temporary file beside the target and moved into place, so an
     # interrupted build leaves the previous apworld intact rather than a
@@ -142,8 +181,8 @@ def write_apworld(files, out: Path, root: Path = REPO) -> None:
     tmp = out.with_suffix(out.suffix + ".partial")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-            for rel in files:
-                info = zipfile.ZipInfo(rel.as_posix(), date_time=ZIP_TIME)
+            for name, rel in members:
+                info = zipfile.ZipInfo(name, date_time=ZIP_TIME)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 # The high 16 bits of external_attr are the Unix mode. Setting
                 # it explicitly is what keeps a build on Windows, where the
@@ -153,7 +192,8 @@ def write_apworld(files, out: Path, root: Path = REPO) -> None:
                 # Relative to the REPO, never to the output: -o may point
                 # anywhere, and deriving the source from the destination
                 # silently reads the wrong files when it does.
-                zf.writestr(info, (root / rel).read_bytes())
+                data = extra[name] if rel is None else (root / rel).read_bytes()
+                zf.writestr(info, data)
         tmp.replace(out)
     finally:
         if tmp.exists():
@@ -235,7 +275,8 @@ def main() -> int:
     if args.list:
         for rel in files:
             print(f"  {rel.as_posix()}")
-        print(f"{len(files)} files")
+        print(f"  {PACKAGE}/archipelago.json  (generated)")
+        print(f"{len(files) + 1} files")
         return 0
 
     default = REPO / "build" / f"{BETA_NAME}.apworld" if args.beta else OUT
@@ -247,11 +288,13 @@ def main() -> int:
         work = Path(tempfile.mkdtemp(prefix="apworld-beta-"))
         try:
             files = stage_beta(files, work)
-            write_apworld(files, out, root=work)
+            extra = {f"{BETA_NAME}/archipelago.json": manifest(BETA_NAME)}
+            write_apworld(files, out, root=work, extra=extra)
         finally:
             shutil.rmtree(work, ignore_errors=True)
     else:
-        write_apworld(files, out)
+        extra = {f"{PACKAGE}/archipelago.json": manifest(game_name())}
+        write_apworld(files, out, extra=extra)
 
     digest = hashlib.sha256(out.read_bytes()).hexdigest()
     with zipfile.ZipFile(out) as zf:
@@ -264,9 +307,9 @@ def main() -> int:
         shown = out.relative_to(REPO).as_posix()
     except ValueError:
         shown = str(out)
-    print(f"{shown}  {len(files)} files, {out.stat().st_size} bytes")
-    for rel in files:
-        print(f"  {rel.as_posix()}")
+    print(f"{shown}  {len(files) + len(extra)} files, {out.stat().st_size} bytes")
+    for name in sorted([rel.as_posix() for rel in files] + list(extra)):
+        print(f"  {name}")
     print(f"sha256 {digest}")
     if before is None:
         print("(new file)")
