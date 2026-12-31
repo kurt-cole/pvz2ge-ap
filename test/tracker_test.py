@@ -35,7 +35,8 @@ import pvz2gardendless as W
 from pvz2gardendless import budget_logic as B
 from pvz2gardendless import constants as C
 from pvz2gardendless.constants import GAME_NAME, SELECTABLE_WORLDS
-from pvz2gardendless.items import ITEM_NAME_GROUPS, slot_progression_plants
+from pvz2gardendless.items import (ITEM_NAME_GROUPS, PLANT_NAMES,
+                                   slot_progression_plants)
 from opts import Opts
 
 FAILURES = []
@@ -80,7 +81,13 @@ def summary(w):
 
 print("\n=== the hook exists ===")
 check("interpret_slot_data returns the slot data it is given",
-      W.PvZ2GardendlessWorld.interpret_slot_data(None, {"a": 1}) == {"a": 1})
+      W.PvZ2GardendlessWorld.interpret_slot_data({"a": 1}) == {"a": 1})
+# Both halves are needed to skip UT's launch generation: the flag, and a hook UT
+# can call on the class (it checks for exactly this with getattr_static).
+check("UT is told it can generate without the YAML",
+      W.PvZ2GardendlessWorld.ut_can_gen_without_yaml is True)
+check("interpret_slot_data is callable without a generated world",
+      isinstance(W.PvZ2GardendlessWorld.__dict__["interpret_slot_data"], staticmethod))
 
 # ── A randomly-rolled seed, reproduced ───────────────────────────────────────
 # No whitelist at all, so world_count picks five worlds AT RANDOM. This is the
@@ -136,6 +143,70 @@ check("passthrough reproduces the full location set",
       f"{len(big_tracked.active_locations())} != {len(big.active_locations())}")
 check("passthrough reproduces the goal levels",
       sorted(big_tracked.goal_locations()) == sorted(big.goal_locations()))
+
+# ── No YAML at all: the rules too, not only the locations ───────────────────
+# UT skips the YAML for this world (ut_can_gen_without_yaml), so a defaults-only
+# rebuild has to reproduce the LOGIC. Compared by what is reachable with random
+# handfuls of the server's items, over option sets far from the defaults.
+print("\n=== a tracker with no YAML reproduces the rules ===")
+
+
+def reach_with(w, names):
+    state = CollectionState(w.multiworld, ITEM_NAME_GROUPS)
+    for name in names:
+        state.collect(name)
+    state.sweep()
+    return {l.name for l in state.reachable_locations()}
+
+
+def reach_mismatch(a, b, trials=12):
+    pool = sorted(i.name for i in a.multiworld.itempool)
+    held = [i.name for i in a.multiworld.precollected]
+    rng = random.Random(77)
+    hands = [held + rng.sample(pool, len(pool) * (t + 1) // trials)
+             for t in range(trials)]
+    # ...and hands with every unlock but few plants, where only the plant rules
+    # stand between the player and a level.
+    plants = [n for n in pool if n in PLANT_NAMES]
+    rest = [n for n in pool if n not in PLANT_NAMES]
+    hands += [held + rest + rng.sample(plants, len(plants) * t // trials)
+              for t in range(trials)]
+    return [t for t, hand in enumerate(hands)
+            if reach_with(a, hand) != reach_with(b, hand)]
+
+
+_ALL = dict(world_count=13, enabled_worlds=list(SELECTABLE_WORLDS))
+_YAMLLESS = {
+    "power logic off": dict(plant_power_logic=0, **_ALL),
+    "four loadouts, no upgrades, early keys": dict(
+        power_loadouts_per_level=4, shuffle_upgrades=0, early_world_keys=1,
+        starting_plants=5, shopsanity=True, skip_tutorial=1, goal_type=1, **_ALL),
+    "budget zombies": dict(shuffle_zombies=1, travelling_dinos=1,
+                           include_levels_past_goal=1, worlds_required=3, **_ALL),
+}
+for _label, _kw in _YAMLLESS.items():
+    _srv = build(seed=41, **_kw)
+    _sd = _srv.fill_slot_data()
+    _trk = build(seed=42, passthrough=_sd)
+    check(f"{_label}: same seed", summary(_trk) == summary(_srv))
+    _bad = reach_mismatch(_srv, _trk)
+    check(f"{_label}: same locations in logic", not _bad, f"hands {_bad}")
+    if _label == "power logic off":
+        _on = build(seed=42, passthrough={**_sd, "plant_power_logic": True})
+        # The empty ladder already keeps the rules off; what the option alone
+        # decides is which plants are progression.
+        check("the option left on would promote the wrong plants (control)",
+              summary(_on)["progression"] != summary(_srv)["progression"])
+        _older = {k: v for k, v in _sd.items() if k != "plant_power_logic"}
+        check("a seed from before the key: off is inferred from its selection",
+              not build(seed=42, passthrough=_older).options.plant_power_logic.value)
+        del _older["logic_power_selection"]
+        check("...and from its ladder, before selections",
+              not build(seed=42, passthrough=_older).options.plant_power_logic.value)
+    elif _label == "budget zombies":
+        _older = {k: v for k, v in _sd.items() if k != "plant_power_logic"}
+        check("a seed from before the key: on is inferred too",
+              bool(build(seed=42, passthrough=_older).options.plant_power_logic.value))
 
 # ── Every key read back is a key that is actually sent ───────────────────────
 # A passthrough read whose key was never put into slot data does not fail: it

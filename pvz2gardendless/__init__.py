@@ -271,6 +271,12 @@ class PvZ2GardendlessWorld(World):
     # power_logic.select(): the plants loadout rules may name. None = no selection.
     power_selection = None
 
+    # slot_progression_plants(self), kept by generate_early once everything it
+    # reads is settled (the tracker's passthrough included). create_item asks
+    # per plant, and deriving it each time was most of create_items. None
+    # before then, and create_item derives it fresh.
+    _progression_plants = None
+
     # What generate_early handed the player. Declared here for the same reason:
     # create_item_pool reads it to keep those plants out of the pool, and an
     # empty default means "nothing granted" rather than an AttributeError.
@@ -289,6 +295,13 @@ class PvZ2GardendlessWorld(World):
     logic_budget_power: tuple = ()
 
     # ── Universal Tracker ─────────────────────────────────────────────────
+
+    # UT generates every YAML at launch, before it is connected to anything,
+    # and this world then generates again from the real seed's slot data. This
+    # tells UT to skip the first one. The price is that UT no longer reads the
+    # player's YAML for this game: EVERY OPTION AN ACCESS RULE OR THE LOCATION
+    # SET DEPENDS ON MUST COME BACK THROUGH _apply_passthrough.
+    ut_can_gen_without_yaml = True
 
     @property
     def tracker_passthrough(self):
@@ -313,8 +326,12 @@ class PvZ2GardendlessWorld(World):
         """
         return getattr(self.multiworld, "re_gen_passthrough", {}).get(GAME_NAME)
 
-    def interpret_slot_data(self, slot_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Universal Tracker's hook. Returning a value asks UT to generate again.
+    @staticmethod
+    def interpret_slot_data(slot_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Universal Tracker's hook. Returning a value asks UT to generate.
+
+        Static so UT can call it on the class: with an instance method it has
+        to generate a world first just to have something to call it on.
 
         Everything UT needs is already in slot data, because the injected client
         needed most of it too -- and what it did not need (the rolled draws and
@@ -368,8 +385,21 @@ class PvZ2GardendlessWorld(World):
         # without the YAML must build them from the seed's values.
         set_value("shuffle_zombies", "shuffle_zombies")
         set_value("travelling_dinos", "travelling_dinos")
+        # Whether levels ask for plant power at all. A seed from before the key
+        # was sent still says so through its draws: no selection (or, before
+        # selections, no ladder) means the option was off. A seed older than
+        # both leaves the local option alone.
+        if "plant_power_logic" in passthrough:
+            set_value("plant_power_logic", "plant_power_logic")
+        elif "logic_power_selection" in passthrough:
+            self.options.plant_power_logic.value = int(
+                passthrough["logic_power_selection"] is not None)
+        elif "logic_power_plants" in passthrough:
+            self.options.plant_power_logic.value = int(
+                bool(passthrough["logic_power_plants"]))
 
     def generate_early(self) -> None:
+        self._progression_plants = None
         passthrough = self.tracker_passthrough
         if passthrough:
             self._apply_passthrough(passthrough)
@@ -568,6 +598,9 @@ class PvZ2GardendlessWorld(World):
                     (int(budget), tuple(group))
                     for budget, group in passthrough["logic_budget_power"])
 
+        # Nothing below changes what decides a plant's classification.
+        self._progression_plants = frozenset(slot_progression_plants(self))
+
         for name in self.starting_plants:
             self.multiworld.push_precollected(self.create_item(name))
 
@@ -658,8 +691,11 @@ class PvZ2GardendlessWorld(World):
             # Only plants are touched. Everything else keeps the static
             # classification it was defined with.
             if name in PLANT_NAMES:
+                progression = self._progression_plants
+                if progression is None:
+                    progression = slot_progression_plants(self)
                 cls = (ItemClassification.progression
-                       if name in slot_progression_plants(self)
+                       if name in progression
                        else ItemClassification.useful)
             return PvZ2Item(name, cls, data.code, self.player)
         return PvZ2Item(name, ItemClassification.filler, None, self.player)
@@ -960,6 +996,10 @@ class PvZ2GardendlessWorld(World):
             # absent from older seeds, which name every passing loadout.
             "logic_power_selection": (sorted(self.power_selection)
                                       if self.power_selection is not None else None),
+            # Whether power rules exist at all, for a tracker with no YAML.
+            # Absent from older seeds, where the tracker infers it from the two
+            # draws above. The client ignores it.
+            "plant_power_logic": bool(self.options.plant_power_logic),
             # The options that decide which locations exist. goal_type,
             # shopsanity, worlds_required and skip_tutorial are above already;
             # these three were client-irrelevant and so were never sent. UT is

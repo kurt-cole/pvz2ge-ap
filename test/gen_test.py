@@ -494,7 +494,10 @@ assert set(_z_on) - _SLOT_DATA_BEFORE_ZOMBIES == \
      # Added 2026-11-01: Torchwood out of the conveyor swap groups and damage
      # only trading for damage. Absent means the old tables, so older seeds
      # keep their belts exactly.
-     "conveyor_damage_rule"}, \
+     "conveyor_damage_rule",
+     # Added 2026-12-31 for Universal Tracker, which no longer reads the YAML.
+     # Absent means it is inferred from the two power draws above.
+     "plant_power_logic"}, \
     f"unexpected new slot_data keys: {sorted(set(_z_on) - _SLOT_DATA_BEFORE_ZOMBIES)}"
 
 # modern_day_keyed is additive for the same reason, and modern_day_victory

@@ -292,14 +292,19 @@ def _play_order(world, names: List[str]) -> List[str]:
     return [k[-1] for k in sorted(keyed)]
 
 
-def _antichain_count(sets) -> int:
+def _antichain_count(sets, limit: Optional[int] = None) -> int:
     """How many of `sets` are not a strict superset of another: the loadouts
-    that are genuinely different ways to pass, not the same one plus extras."""
+    that are genuinely different ways to pass, not the same one plus extras.
+
+    With `limit`, stops there: min(limit, count). A level can have thousands of
+    loadouts and select() only asks whether there are a few."""
     uniq = sorted(set(sets), key=len)
     kept: List[FrozenSet[str]] = []
     for s in uniq:
         if not any(k <= s for k in kept):
             kept.append(s)
+            if limit is not None and len(kept) >= limit:
+                break
     return len(kept)
 
 
@@ -353,11 +358,11 @@ def select(world) -> FrozenSet[str]:
         if not req:
             continue
         distinct = {sets[i] for i in req}
-        target = min(need, _antichain_count(distinct))
+        target = min(need, _antichain_count(distinct, need))
         while True:
             avail = chosen | granted
             held = [s for s in distinct if s <= avail]
-            if _antichain_count(held) >= target:
+            if _antichain_count(held, target) >= target:
                 break
             cands = []
             for s in distinct:
